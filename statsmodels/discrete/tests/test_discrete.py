@@ -6876,6 +6876,56 @@ def test_binary_model_matches_glm_binomial(link_name):
     assert_allclose(res.resid_dev, family.resid_dev(endog, mu), rtol=1e-9)
 
 
+def test_logit_resid_dev_proportions():
+    # GH 7934
+    rng = np.random.default_rng(7934)
+    nobs = 100
+    exog = sm.add_constant(rng.standard_normal((nobs, 2)))
+    prob = 1 / (1 + np.exp(-(exog @ [0.2, 0.9, -0.7])))
+    # shares of 5 trials, which include 0 and 1
+    endog = rng.binomial(5, prob) / 5
+    assert {0, 1} < set(endog)
+    res = Logit(endog, exog).fit(disp=0)
+    mu = res.predict()
+
+    # definition of the deviance residuals, with 0 * log(0) = 0
+    dev = np.zeros(nobs)
+    pos = endog > 0
+    dev[pos] += endog[pos] * np.log(endog[pos] / mu[pos])
+    pos = endog < 1
+    dev[pos] += (1 - endog[pos]) * np.log((1 - endog[pos]) / (1 - mu[pos]))
+    expected = np.sign(endog - mu) * np.sqrt(2 * dev)
+    assert_allclose(res.resid_dev, expected, rtol=1e-7)
+
+    res_glm = sm.GLM(endog, exog, family=sm.families.Binomial()).fit(tol=1e-12)
+    assert_allclose(np.sum(res.resid_dev**2), res_glm.deviance, rtol=1e-9)
+
+
+def test_logit_resid_dev_perfect_fit():
+    # Rounding makes the deviance negative for some of the proportions, which
+    # must not give NaN
+    for share in np.arange(1, 20) / 20:
+        endog = np.full(4, share)
+        with pytest.warns(PerfectSeparationWarning):
+            res = Logit(endog, np.ones(4)).fit(disp=0)
+        # the square root of a rounding error in terms of order 1
+        assert_allclose(res.resid_dev, 0, atol=1e-7)
+
+
+@pytest.mark.parametrize("model, outlier, prob", [(Logit, 60, 1), (Probit, -60, 0)])
+def test_resid_dev_probability_zero_one(model, outlier, prob):
+    # The fitted probability of the outlying first row rounds to 0 or 1
+    rng = np.random.default_rng(7934)
+    x = rng.standard_normal(200)
+    endog = (0.5 + 1.5 * x + rng.logistic(size=200) > 0).astype(float)
+    x[0] = outlier
+    endog[0] = prob
+    res = model(endog, sm.add_constant(x)).fit(disp=0)
+    assert res.predict()[0] == prob
+    assert res.resid_dev[0] == 0
+    assert np.all(np.isfinite(res.resid_dev))
+
+
 def test_mnlogit_two_categories_match_logit():
     rng = np.random.default_rng(90210)
     nobs = 120

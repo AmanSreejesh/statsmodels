@@ -7042,30 +7042,31 @@ class BinaryResults(DiscreteResults):
 
         Deviance residuals are defined
 
-        .. math:: d_j = \\pm\\left(2\\left[Y_j\\ln\\left(\\frac{Y_j}{M_jp_j}\\right) + (M_j - Y_j\\ln\\left(\\frac{M_j-Y_j}{M_j(1-p_j)} \\right) \\right] \\right)^{1/2}
+        .. math:: d_j = \\pm\\left(2\\left[Y_j\\ln\\left(\\frac{Y_j}{M_jp_j}\\right) + (M_j - Y_j)\\ln\\left(\\frac{M_j-Y_j}{M_j(1-p_j)} \\right) \\right] \\right)^{1/2}
 
         where
 
         :math:`p_j = cdf(X\\beta)` and :math:`M_j` is the total number of
-        observations sharing the covariate pattern :math:`j`.
+        observations sharing the covariate pattern :math:`j`. The sign is
+        that of :math:`Y_j - M_jp_j` and :math:`0\\ln 0` is 0.
 
-        For now :math:`M_j` is always set to 1.
+        For now :math:`M_j` is always set to 1, so :math:`Y_j` is endog. It is
+        0 or 1 in a Probit model and can be a proportion between 0 and 1 in a
+        Logit model. The number of trials of a proportion is not used.
+
+        .. versionchanged:: 0.16.0
+
+           The residuals of a Logit model follow this definition if endog has
+           values between 0 and 1. Before, they were only correct for endog
+           equal to 0 or 1. The residual is 0 instead of NaN if endog and
+           the predicted probability are both 0 or both 1.
         """
-        # These are the deviance residuals
-        # model = self.model
         endog = self.model.endog
-        # exog = model.exog
-        # M = # of individuals that share a covariate pattern
-        # so M[i] = 2 for i = two share a covariate pattern
-        M = 1
         p = self.predict()
-        # Y_0 = np.where(exog == 0)
-        # Y_M = np.where(exog == M)
         # NOTE: Common covariate patterns are not yet handled
-        res = -(1 - endog) * np.sqrt(2 * M * np.abs(np.log(1 - p))) + endog * np.sqrt(
-            2 * M * np.abs(np.log(p))
-        )
-        return res
+        dev = 2 * (special.rel_entr(endog, p) + special.rel_entr(1 - endog, 1 - p))
+        # rounding can make the deviance of a perfect prediction negative
+        return np.sign(endog - p) * np.sqrt(np.maximum(dev, 0))
 
     @cache_readonly
     def resid_pearson(self):
